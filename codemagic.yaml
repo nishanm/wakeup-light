@@ -1,0 +1,107 @@
+# Codemagic: builds the Wake-Up Light iPhone app (native SwiftUI, XcodeGen) and sends it to TestFlight.
+# Uses the team's shared Codemagic setup: the App Store Connect API key integration and the shared
+# distribution certificate, both referenced below by their Codemagic names.
+#
+# Runs by itself on a push to main that touches the app or this file (Codemagic's GitHub webhook), or by hand:
+# dashboard -> wakeup-light -> Start new build -> ios-testflight. Docs-only changes don't build: each build uses
+# Mac minutes shared with the other apps.
+#
+# Signing: the team's SHARED Apple Distribution certificate (Codemagic ref deficit_distribution), installed by
+# reference; scripts/signing.py makes sure the bundle ID exists and has an App Store profile on that certificate,
+# and installs it. Nothing to set up in the dashboard.
+workflows:
+  ios-testflight:
+    name: iOS -> TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    integrations:
+      app_store_connect: Deficit ASC # the team's App Store Connect API key in Codemagic; it works for every app
+    environment:
+      ios_signing:
+        # Codemagic installs certificates only together with at least one stored profile, and this app's profile
+        # is not stored there (signing.py fetches it from Apple). Another app's stored profile is listed purely so
+        # the shared certificate gets installed; Xcode ignores it (other bundle ID).
+        provisioning_profiles:
+          - digest_app_store
+        certificates:
+          - deficit_distribution
+      vars:
+        BUNDLE_ID: com.mahblife.wakeuplight
+        XCODE_PROJECT: WakeUpLight.xcodeproj
+        XCODE_SCHEME: WakeUpLight
+      xcode: latest
+    triggering:
+      events: [push]
+      branch_patterns:
+        - pattern: main
+          include: true
+      cancel_previous_builds: true
+    when:
+      changeset:
+        includes:
+          - 'Sources/**'
+          - 'Resources/**'
+          - 'Tests/**'
+          - 'Config/**'
+          - 'scripts/**'
+          - 'Info.plist'
+          - 'project.yml'
+          - 'VERSION'
+          - 'codemagic.yaml'
+        excludes:
+          - '**/*.md'
+    scripts:
+      - name: Version, build number and stamp (one above the latest on TestFlight)
+        script: |
+          set -e
+          APP_ID=$(app-store-connect apps list --bundle-id-identifier "$BUNDLE_ID" --strict-match-identifier --json \
+            | python3 -c 'import json,sys; a=json.load(sys.stdin); print(a[0]["id"] if a else "")')
+          if [ -z "$APP_ID" ]; then
+            echo "No App Store Connect app for $BUNDLE_ID: the .ipa still builds, but the upload will fail."
+            LATEST=0
+          else
+            LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_ID" || echo 0)
+          fi
+          NEXT=$((LATEST + 1))
+          printf 'MARKETING_VERSION = %s\nCURRENT_PROJECT_VERSION = %s\nWAKEUP_BUILD_COMMIT = %s\nWAKEUP_BUILT_AT = %s\n' \
+            "$(tr -d '[:space:]' < VERSION)" "$NEXT" "${CM_COMMIT:0:7}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            > Config/Version.xcconfig
+          cat Config/Version.xcconfig
+
+      - name: Generate the Xcode project
+        script: (command -v xcodegen || brew install xcodegen) && xcodegen generate
+
+      - name: Unit tests on a simulator (a red test stops the build before signing and upload)
+        script: |
+          set -euo pipefail
+          # The first available iPhone simulator, whatever Xcode version the machine has.
+          UDID=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          print(next(d["udid"] for runtime, ds in devices.items() if "iOS" in runtime
+                     for d in ds if d["name"].startswith("iPhone")))')
+          echo "Testing on simulator $UDID"
+          xcodebuild test -project "$XCODE_PROJECT" -scheme "$XCODE_SCHEME" -destination "id=$UDID" -quiet
+
+      - name: Signing - shared certificate, App Store profile for the app
+        script: |
+          set -e
+          keychain initialize
+          keychain add-certificates
+          pip3 install --quiet "pyjwt[crypto]"
+          python3 scripts/signing.py
+          xcode-project use-profiles --project "$XCODE_PROJECT"
+
+      - name: Build the .ipa
+        script: |
+          xcode-project build-ipa \
+            --project "$XCODE_PROJECT" \
+            --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false # internal testers get every processed upload without beta review
+        submit_to_app_store: false

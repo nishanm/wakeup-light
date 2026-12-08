@@ -1,0 +1,9 @@
+// Shared build settings for the app.
+
+// Local builds. Codemagic overrides these in Version.xcconfig (git-ignored):
+// MARKETING_VERSION from the repo VERSION file, CURRENT_PROJECT_VERSION = latest TestFlight build + 1.
+MARKETING_VERSION = 1.0.0
+CURRENT_PROJECT_VERSION = 1
+WAKEUP_BUILD_COMMIT =
+WAKEUP_BUILT_AT =
+#include? "Version.xcconfig"

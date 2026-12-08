@@ -1,0 +1,57 @@
+# XcodeGen spec. The .xcodeproj is generated in CI (`xcodegen generate`) and never committed.
+name: WakeUpLight
+
+options:
+  bundleIdPrefix: com.mahblife
+  deploymentTarget:
+    iOS: "17.0"
+  developmentLanguage: en
+  createIntermediateGroups: true
+
+# Version and build number live here, not in `settings`, so Codemagic's Version.xcconfig can override them.
+configFiles:
+  Debug: Config/Base.xcconfig
+  Release: Config/Base.xcconfig
+
+settings:
+  base:
+    # DEVELOPMENT_TEAM is not set here: `xcode-project use-profiles` on Codemagic sets it from the profile.
+    VERSIONING_SYSTEM: apple-generic
+    TARGETED_DEVICE_FAMILY: "1"
+    SWIFT_VERSION: "5.0"                   # Swift 5 language mode (compiled by the current Swift 6.x toolchain)
+
+targets:
+  WakeUpLight:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: Resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mahblife.wakeuplight
+        PRODUCT_NAME: WakeUpLight
+        INFOPLIST_FILE: Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        # XcodeGen's iOS preset says iPhone + iPad ("1,2"). iPhone only.
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_PREVIEWS: YES
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+    scheme:
+      testTargets:
+        - WakeUpLightTests
+
+  WakeUpLightTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: WakeUpLight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mahblife.wakeuplight.tests
+        GENERATE_INFOPLIST_FILE: YES
